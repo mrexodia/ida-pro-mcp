@@ -285,23 +285,6 @@ class JsonRpcRegistry:
                 # Handle Union types (int | str, Optional[int], etc.)
                 if origin in (Union, UnionType):
                     type_matched = False
-
-                    # HACK: Try to parse str as JSON for non-str unions
-                    # 
-                    # When JSON schema says one field is "object", Claude Code
-                    # (and maybe other MCP clients) can't (or won't) detect
-                    # that the field is actually a dict/list. Instead, they
-                    # treat the field as a string containing JSON object.
-                    #
-                    # To work around this, if the expected type is a Union
-                    # that does not include str, and the provided value is
-                    # a str, we try to parse it as JSON first.
-                    if str not in args and isinstance(value, str):
-                        try:
-                            value = json.loads(value)
-                        except json.JSONDecodeError:
-                            pass
-
                     for arg_type in args:
                         if arg_type is type(None):
                             continue

@@ -1,4 +1,4 @@
-"""Union parameter coercion for tools/call arguments."""
+"""Union parameter validation for tools/call arguments."""
 
 import pathlib
 import sys
@@ -28,7 +28,7 @@ class UnionParamTests(unittest.TestCase):
     def setUp(self):
         self.srv = _server()
 
-    def _call(self, name: str, **arguments):
+    def _dispatch(self, name: str, **arguments):
         resp = self.srv.registry.dispatch(
             {
                 "jsonrpc": "2.0",
@@ -37,7 +37,10 @@ class UnionParamTests(unittest.TestCase):
                 "params": {"name": name, "arguments": arguments},
             }
         )
-        result = resp["result"]
+        return resp["result"]
+
+    def _call(self, name: str, **arguments):
+        result = self._dispatch(name, **arguments)
         self.assertFalse(result.get("isError"), result)
         return result["structuredContent"]["result"]
 
@@ -49,11 +52,16 @@ class UnionParamTests(unittest.TestCase):
             self._call("take_addrs", addrs='["0x10"]'), 'str:["0x10"]'
         )
 
-    def test_non_str_union_still_decodes_json_string(self):
+    def test_non_str_union_accepts_list(self):
         self.assertEqual(
-            self._call("take_items", items='[{"addr": "0x10"}]'),
+            self._call("take_items", items=[{"addr": "0x10"}]),
             "list:[{'addr': '0x10'}]",
         )
+
+    def test_non_str_union_rejects_json_string(self):
+        result = self._dispatch("take_items", items='[{"addr": "0x10"}]')
+        self.assertTrue(result.get("isError"), result)
+        self.assertIn("got str", result["content"][0]["text"])
 
 
 if __name__ == "__main__":
