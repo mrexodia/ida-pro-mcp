@@ -705,17 +705,7 @@ def normalize_dict_list(
             # Mixed types - filter dicts only
             return [item for item in value if isinstance(item, dict)] or [{}]
     elif isinstance(value, str):
-        # Try JSON parse first
-        try:
-            parsed = json.loads(value)
-            if isinstance(parsed, dict):
-                return [parsed]
-            elif isinstance(parsed, list):
-                return parsed
-        except (json.JSONDecodeError, ValueError):
-            pass
-
-        # Not JSON - split by comma and parse
+        # Split by comma and parse
         parts = [s.strip() for s in value.split(",") if s.strip()]
         if not parts:
             return [{}]
