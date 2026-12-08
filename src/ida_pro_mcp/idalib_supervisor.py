@@ -1453,6 +1453,10 @@ def dispatch_supervisor(request: dict | str | bytes | bytearray) -> dict | None:
     else:
         request_obj = request
 
+    if not isinstance(request_obj, dict):
+        # Forward the raw request so the registry reports -32600, not a parse error.
+        return _original_dispatch(request)
+
     method = request_obj.get("method", "")
     if method in {"initialize", "ping"} or method.startswith("notifications/"):
         return _original_dispatch(request)
