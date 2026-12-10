@@ -64,14 +64,24 @@ class MainThreadPump:
     def busy_status(self) -> dict[str, Any] | None:
         """Describe the job occupying the main thread, or None if idle."""
         job = self._current
-        if job is None:
-            return None
-        started = job.started_at
-        return {
-            "tool": job.label,
-            "elapsed_sec": round(time.monotonic() - started, 3) if started else 0.0,
-            "queued": self._queue.qsize(),
-        }
+        if job is not None:
+            started = job.started_at
+            return {
+                "tool": job.label,
+                "elapsed_sec": round(time.monotonic() - started, 3) if started else 0.0,
+                "queued": self._queue.qsize(),
+            }
+        # A job enqueued between arm() and run() (e.g. initial database open)
+        # has not been popped yet, but will execute ahead of any later call.
+        with self._queue.mutex:
+            for pending in self._queue.queue:
+                if not pending.cancelled:
+                    return {
+                        "tool": pending.label,
+                        "elapsed_sec": 0.0,
+                        "queued": len(self._queue.queue),
+                    }
+        return None
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -118,6 +128,16 @@ class MainThreadPump:
             job.done.set()
 
     # -- submission --------------------------------------------------------
+
+    def enqueue(self, fn: Callable[[], Any], *, label: str = "") -> None:
+        """Queue a job to run on the pump thread without waiting for it.
+
+        Intended for startup work queued after :meth:`arm` and before
+        :meth:`run` so it executes ahead of any incoming requests.
+        """
+        if not self._running:
+            raise RuntimeError("main-thread pump is not running")
+        self._queue.put(_Job(fn, label))
 
     def submit(
         self,

@@ -168,3 +168,42 @@ def test_job_submitted_before_run_is_queued_not_rejected():
     submitter.join(timeout=5)
     pump.stop()
     assert results == ["late"]
+
+
+def test_enqueue_before_run_reports_busy_and_runs_first():
+    """Startup work enqueued after arm() is visible to busy_status() and runs first."""
+    pump = MainThreadPump()
+    pump.arm()
+    order: list[str] = []
+    pump.enqueue(lambda: order.append("initial"), label="initial_load")
+
+    busy = pump.busy_status()
+    assert busy is not None
+    assert busy["tool"] == "initial_load"
+    assert busy["queued"] == 1
+
+    later_result: list[str] = []
+    submitter = threading.Thread(
+        target=lambda: later_result.append(
+            pump.submit(lambda: (order.append("later"), "done")[1], label="later", timeout=5)
+        ),
+        daemon=True,
+    )
+    submitter.start()
+    time.sleep(0.05)
+
+    runner = threading.Thread(target=pump.run, kwargs={"poll_interval": 0.01}, daemon=True)
+    runner.start()
+    try:
+        submitter.join(timeout=5)
+        assert later_result == ["done"]
+        assert order == ["initial", "later"]
+    finally:
+        pump.stop()
+        runner.join(timeout=5)
+
+
+def test_enqueue_without_running_pump_raises():
+    pump = MainThreadPump()
+    with pytest.raises(RuntimeError, match="not running"):
+        pump.enqueue(lambda: None, label="initial_load")
