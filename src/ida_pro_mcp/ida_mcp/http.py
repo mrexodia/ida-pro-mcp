@@ -7,6 +7,7 @@ from urllib.parse import urlparse, parse_qs
 from typing import TypeVar, cast
 from http.server import HTTPServer
 
+from .mainthread import get_pump
 from .profile import dump_profile, parse_profile
 from .sync import idasync
 from .rpc import (
@@ -96,7 +97,11 @@ ORIGINAL_TOOLS = handle_enabled_tools(MCP_SERVER.tools, "enabled_tools")
 class IdaMcpHttpRequestHandler(McpHttpRequestHandler):
     def __init__(self, request, client_address, server):
         super().__init__(request, client_address, server)
-        self.update_cors_policy()
+        # Skip the post-connection netnode refresh while the headless pump is
+        # busy (e.g. during initial auto-analysis) so health probes do not
+        # queue behind it.
+        if get_pump().busy_status() is None:
+            self.update_cors_policy()
 
     def update_cors_policy(self):
         match config_json_get("cors_policy", DEFAULT_CORS_POLICY):

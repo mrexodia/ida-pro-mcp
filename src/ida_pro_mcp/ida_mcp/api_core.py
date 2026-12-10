@@ -398,13 +398,16 @@ def server_health() -> ServerHealthResult:
     # rather than queueing behind the very call we are meant to observe.
     busy = get_pump().busy_status()
     if busy is not None:
-        return {
+        result: ServerHealthResult = {
             "status": "busy",
             "uptime_sec": round(time.time() - _server_started_at, 3),
             "busy_tool": busy["tool"],
             "busy_sec": busy["elapsed_sec"],
             "queued_calls": busy["queued"],
         }
+        if busy["tool"] in ("initial_load", "idb_open"):
+            result["auto_analysis_ready"] = False
+        return result
     return _server_health_full()
 
 

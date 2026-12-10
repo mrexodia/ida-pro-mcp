@@ -241,15 +241,11 @@ def main():
 
     session_manager = get_session_manager()
 
+    initial_target: Path | None = None
     if args.input_path is not None:
         if not args.input_path.exists():
             raise FileNotFoundError(f"Input file not found: {args.input_path}")
-
-        logger.info("opening initial database: %s", args.input_path)
-        resolved = args.input_path.resolve()
-        session_id = session_manager.open_binary(resolved, run_auto_analysis=True)
-        logger.info("Initial session created: %s", session_id)
-        _register_in_discovery(args.host, args.port, resolved)
+        initial_target = args.input_path.resolve()
     else:
         logger.info(
             "No initial binary specified. Use idb_open() to load binaries dynamically."
@@ -321,10 +317,32 @@ def main():
     if configured_download_base_url() is None:
         set_download_base_url(f"http://{args.host}:{args.port}")
 
+    initial_load_error: list[BaseException] = []
+
+    def _load_initial_database(target: Path) -> None:
+        logger.info("opening initial database: %s", target)
+        try:
+            session_id = session_manager.open_binary(target, run_auto_analysis=True)
+        except BaseException as exc:
+            logger.exception("Failed to open initial database: %s", target)
+            initial_load_error.append(exc)
+            _PUMP.stop()
+            return
+        logger.info("Initial session created: %s", session_id)
+        _LIFECYCLE.touch()
+        _register_in_discovery(args.host, args.port, target)
+
     try:
         # HTTP on background threads keeps ping/health/cancel answerable while
         # a tool occupies IDA. Arm first: requests may arrive before run().
         _PUMP.arm()
+        if initial_target is not None:
+            # Enqueue before binding the port so initial auto-analysis runs
+            # first on the IDA main thread without blocking client connections.
+            _PUMP.enqueue(
+                lambda: _load_initial_database(initial_target),
+                label="initial_load",
+            )
         MCP_SERVER.serve(
             host=args.host,
             port=args.port,
@@ -347,6 +365,9 @@ def main():
             session_manager.close_all_sessions()
         except Exception:
             logger.exception("close_all_sessions raised during cleanup")
+
+    if initial_load_error:
+        raise initial_load_error[0]
 
 
 if __name__ == "__main__":
