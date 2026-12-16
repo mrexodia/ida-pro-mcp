@@ -18,6 +18,7 @@ from _mcp_spec_support import (
     CALL_TOOL_RESULT_SCHEMA,
     INITIALIZE_RESULT_SCHEMA,
     JSONRPC_RESPONSE_SCHEMA,
+    McpHttpRequestHandler,
     McpHttpTestServer,
     McpServer,
     PROMPTS_LIST_RESULT_SCHEMA,
@@ -420,6 +421,73 @@ class Http11TransportTests(unittest.TestCase):
             connection.close()
             stopper.join(timeout=2)
             self.assertTrue(stopped_while_connection_open)
+        finally:
+            connection.close()
+            server.stop()
+
+    def test_keepalive_reuses_connection_across_requests(self):
+        with McpHttpTestServer(_make_server()) as harness:
+            connection = http.client.HTTPConnection(
+                harness.host, harness.port, timeout=2
+            )
+            try:
+                body1 = json.dumps({"jsonrpc": "2.0", "method": "ping", "id": 1}).encode()
+                connection.request(
+                    "POST",
+                    "/mcp",
+                    body=body1,
+                    headers={"Content-Type": "application/json"},
+                )
+                response1 = connection.getresponse()
+                self.assertEqual(response1.status, 200)
+                response1.read()
+                first_sock = connection.sock
+                self.assertIsNotNone(first_sock)
+
+                body2 = json.dumps({"jsonrpc": "2.0", "method": "ping", "id": 2}).encode()
+                connection.request(
+                    "POST",
+                    "/mcp",
+                    body=body2,
+                    headers={"Content-Type": "application/json"},
+                )
+                response2 = connection.getresponse()
+                self.assertEqual(response2.status, 200)
+                payload2 = json.loads(response2.read())
+                self.assertEqual(payload2["id"], 2)
+                self.assertIs(connection.sock, first_sock)
+            finally:
+                connection.close()
+
+    def test_keepalive_idle_timeout_closes_connection(self):
+        class _ShortTimeoutHandler(McpHttpRequestHandler):
+            timeout = 0.25
+
+        server = _make_server()
+        server.serve(
+            "127.0.0.1",
+            0,
+            background=True,
+            threaded=True,
+            request_handler=_ShortTimeoutHandler,
+        )
+        port = server._http_server.server_address[1]
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        body = json.dumps({"jsonrpc": "2.0", "method": "ping", "id": 1}).encode()
+        try:
+            connection.request(
+                "POST",
+                "/mcp",
+                body=body,
+                headers={"Content-Type": "application/json"},
+            )
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            response.read()
+
+            # Wait for the server-side idle timeout to close the connection.
+            connection.sock.settimeout(1.5)
+            self.assertEqual(connection.sock.recv(1), b"")
         finally:
             connection.close()
             server.stop()
