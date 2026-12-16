@@ -19,7 +19,7 @@ from jsonschema import Draft202012Validator
 _ZEROMCP_SRC = pathlib.Path(__file__).resolve().parents[1] / "src" / "ida_pro_mcp" / "ida_mcp"
 sys.path.insert(0, str(_ZEROMCP_SRC))
 try:
-    from zeromcp.mcp import McpServer  # noqa: E402
+    from zeromcp.mcp import McpHttpRequestHandler, McpServer  # noqa: E402
 finally:
     sys.path.remove(str(_ZEROMCP_SRC))
 

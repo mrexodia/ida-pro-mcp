@@ -1,5 +1,7 @@
+import io
 import re
 import select
+import selectors
 import socket
 import sys
 import time
@@ -23,6 +25,7 @@ EXTERNAL_BASE_HEADER = "X-IDA-MCP-External-Base"
 _MAX_CHUNK_LINE = 8192
 _MAX_TRAILER_BYTES = 64 * 1024
 _HTTP_TOKEN_BYTES = b"!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+_IDLE_READ_POLL_INTERVAL = 0.1
 
 logger = logging.getLogger(__name__)
 
@@ -233,6 +236,87 @@ def _derive_external_base_url(
     prefix = _normalize_forwarded_prefix(_first_header_value(headers.get("X-Forwarded-Prefix")))
     return _normalize_external_base_url(f"{scheme}://{authority}{prefix}")
 
+class _InterruptibleSocketReader(io.RawIOBase):
+    """Wrap a SocketIO reader so reads notice McpServer.stop() promptly.
+
+    On Windows, socket.shutdown(SHUT_RDWR) from another thread does not unblock
+    a pending recv() on an idle keep-alive connection. Polling socket readiness
+    via selectors lets stop() unwind the handler without closing the descriptor
+    out from under rfile.
+    """
+
+    def __init__(
+        self,
+        raw: io.RawIOBase,
+        sock: socket.socket,
+        mcp_server: "McpServer",
+        poll_interval: float = _IDLE_READ_POLL_INTERVAL,
+    ):
+        super().__init__()
+        self._raw = raw
+        self._sock = sock
+        self._mcp_server = mcp_server
+        self._poll_interval = poll_interval
+        self._timeout_occurred = False
+        self._selector = selectors.DefaultSelector()
+        try:
+            self._selector.register(sock, selectors.EVENT_READ)
+        except Exception:
+            self._selector.close()
+            raise
+
+    def readable(self) -> bool:
+        return True
+
+    def fileno(self) -> int:
+        return self._raw.fileno()
+
+    def close(self) -> None:
+        if not self.closed:
+            super().close()
+            try:
+                self._selector.close()
+            finally:
+                self._raw.close()
+
+    def readinto(self, b) -> int | None:
+        self._checkClosed()
+        if self._timeout_occurred:
+            raise OSError("cannot read from timed out object")
+        if not self._mcp_server._running:
+            return 0
+
+        timeout = self._sock.gettimeout()
+        if timeout == 0.0:
+            return self._raw.readinto(b)
+
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            if not self._mcp_server._running:
+                return 0
+
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self._timeout_occurred = True
+                    raise TimeoutError("timed out")
+                wait = min(remaining, self._poll_interval)
+            else:
+                wait = self._poll_interval
+
+            try:
+                ready = self._selector.select(wait)
+            except (OSError, ValueError):
+                if not self._mcp_server._running:
+                    return 0
+                raise
+
+            if ready:
+                if not self._mcp_server._running:
+                    return 0
+                return self._raw.readinto(b)
+
+
 class McpHttpRequestHandler(BaseHTTPRequestHandler):
     server_version = "zeromcp/1.3.0"
     error_message_format = "%(code)d - %(message)s"
@@ -248,6 +332,23 @@ class McpHttpRequestHandler(BaseHTTPRequestHandler):
             super().__init__(request, client_address, server)
         finally:
             self.mcp_server._unregister_http_connection(request)
+
+    def setup(self):
+        super().setup()
+        if isinstance(self.rfile, io.BufferedReader) and isinstance(
+            self.connection, socket.socket
+        ):
+            raw = self.rfile.detach()
+            buffer_size = (
+                self.rbufsize if self.rbufsize > 0 else io.DEFAULT_BUFFER_SIZE
+            )
+            try:
+                wrapped: io.RawIOBase = _InterruptibleSocketReader(
+                    raw, self.connection, self.mcp_server
+                )
+            except (OSError, ValueError):
+                wrapped = raw
+            self.rfile = io.BufferedReader(wrapped, buffer_size)
 
     def _parse_extensions(self, path: str) -> set[str]:
         """Parse ?ext=dbg,foo query param into set of enabled extensions"""
