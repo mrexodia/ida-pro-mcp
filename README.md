@@ -294,6 +294,7 @@ The bundled Codex plugin forwards the runtime's `IDA_MCP_*` configuration variab
 - `list_globals(queries)`: List global variables (paginated, filtered).
 - `imports(offset, count)`: List all imported symbols with module names (paginated).
 - `decompile(addr)`: Decompile function at the given address.
+- `decompile_range(start, end)` returns pseudocode for a snippet in one segment, including `start` and excluding `end`. Both boundaries must fall between instructions. Use `max_lines` and pass `cursor.next` as `offset` to read more. The snippet may lack context from the surrounding function.
 - `disasm(addr)`: Disassemble function with full details (arguments, stack frame, etc).
 - `xrefs_to(addrs)`: Get all cross-references to address(es).
 - `xrefs_to_field(queries)`: Get cross-references to specific struct field(s).

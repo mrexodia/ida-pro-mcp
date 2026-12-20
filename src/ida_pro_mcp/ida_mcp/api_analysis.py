@@ -4,6 +4,8 @@ from itertools import islice
 from typing import Annotated, Any, NotRequired, Optional, TypedDict
 import ida_lines
 import ida_funcs
+import ida_hexrays
+import ida_range
 import idaapi
 import idautils
 import ida_typeinf
@@ -66,6 +68,10 @@ class DecompileResult(TypedDict):
     refs: NotRequired[list[Ref]]
     refs_truncated: NotRequired[bool]
     error: NotRequired[str]
+
+
+class DecompileRangeResult(DecompileResult):
+    end: str
 
 
 class DisasmResult(TypedDict, total=False):
@@ -896,6 +902,77 @@ def decompile(
     except Exception as e:
         return {
             "addr": addr,
+            "code": None,
+            "error": str(e),
+            "cursor": {"done": True},
+        }
+
+
+def _decompile_snippet(start: int, end: int) -> str:
+    if not 0 <= start < end <= idaapi.BADADDR:
+        raise IDAError("Expected 0 <= start < end within the address space")
+    segment = idaapi.getseg(start)
+    if segment is None or end > segment.end_ea:
+        raise IDAError("Range must be mapped within one segment")
+
+    # The exclusive endpoint may be the first unmapped byte after the segment.
+    for ea, boundary in ((start, start), (end - 1, end)):
+        head = ida_bytes.get_item_head(ea)
+        limit = ida_bytes.get_item_end(head)
+        if head < boundary < limit:
+            raise IDAError(f"Address {boundary:#x} splits IDA item [{head:#x}, {limit:#x})")
+        if not ida_bytes.is_code(ida_bytes.get_flags(head)):
+            raise IDAError(f"Expected an instruction at {head:#x}")
+
+    if not ida_hexrays.init_hexrays_plugin():
+        raise IDAError("Hex-Rays decompiler is not available")
+    ranges = ida_hexrays.mba_ranges_t()
+    ranges.ranges.push_back(ida_range.range_t(start, end))
+    failure = ida_hexrays.hexrays_failure_t()
+    mba = ida_hexrays.gen_microcode(
+        ranges, failure, None, 0, ida_hexrays.MMAT_LVARS
+    )
+    if mba is None:
+        raise IDAError(
+            f"gen_microcode failed ({failure.code}) at {failure.errea:#x}: {failure.desc()}"
+        )
+    cfunc = ida_hexrays.create_cfunc(mba)
+    # An empty SWIG wrapper can still be a Python object.
+    if cfunc is None or cfunc.__deref__() is None:
+        raise IDAError("create_cfunc returned an empty cfuncptr_t")
+    cfunc.build_c_tree()
+    return str(cfunc)
+
+
+@tool
+@idasync
+@tool_timeout(90.0)
+def decompile_range(
+    start: Annotated[str, "Inclusive instruction address or name"],
+    end: Annotated[str, "Exclusive address or name just after the last instruction"],
+    max_lines: Annotated[int, "Max lines per page (default: 500, max: 5000)"] = 500,
+    offset: Annotated[int, "Skip first N pseudocode lines (default: 0)"] = 0,
+) -> DecompileRangeResult:
+    """Decompile [start, end) within one segment. Use complete instructions. Follow cursor.next for more code."""
+    try:
+        code = _decompile_snippet(parse_address(start), parse_address(end))
+        offset = max(0, offset)
+        if max_lines <= 0 or max_lines > 5000:
+            max_lines = 5000
+        page, count, total, more = _paginate_decompile_code(code, offset, max_lines)
+        return {
+            "addr": start,
+            "end": end,
+            "code": page,
+            "line_count": count,
+            "total_lines": total,
+            "truncated": offset > 0 or more,
+            "cursor": {"next": offset + count} if more else {"done": True},
+        }
+    except Exception as e:
+        return {
+            "addr": start,
+            "end": end,
             "code": None,
             "error": str(e),
             "cursor": {"done": True},
