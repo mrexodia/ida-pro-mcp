@@ -19,6 +19,7 @@ find_regex
 
 # --- Analysis (decomp / disasm / xrefs) ---
 decompile
+decompile_range
 disasm
 func_profile
 analyze_batch

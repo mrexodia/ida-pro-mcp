@@ -18,6 +18,7 @@ from ..framework import (
 )
 from ..api_analysis import (
     decompile,
+    decompile_range,
     disasm,
     func_profile,
     analyze_batch,
@@ -67,6 +68,69 @@ def test_decompile_valid_function():
     assert result["line_count"] == len(result["code"].split("\n"))
     assert result["total_lines"] >= result["line_count"]
     assert "done" in result["cursor"] or "next" in result["cursor"]
+
+
+@test(binary="typed_fixture.elf")
+def test_decompile_range_single_call():
+    """Only the call to use_wrapper in main belongs to this interval."""
+    result = decompile_range("0x1013f1b", "0x1013f20")
+    assert_ok(result, "code")
+    assert "use_wrapper" in result["code"]
+    assert "printf" not in result["code"]
+    assert result["cursor"] == {"done": True}
+
+
+@test(binary="typed_fixture.elf")
+def test_decompile_range_pagination():
+    full = decompile_range("use_wrapper", "0x1013ee4")
+    assert_ok(full, "code")
+    assert "sum_point" in full["code"]
+    first = decompile_range("use_wrapper", "0x1013ee4", max_lines=2)
+    assert first["line_count"] == first["cursor"]["next"] == 2
+    rest = decompile_range("use_wrapper", "0x1013ee4", offset=first["cursor"]["next"])
+    assert first["code"] + "\n" + rest["code"] == full["code"]
+    assert rest["cursor"] == {"done": True}
+
+
+@test(binary="typed_fixture.elf")
+def test_decompile_range_rejects_bad_boundaries():
+    import ida_hexrays
+    from unittest.mock import patch
+
+    start, middle, end = "0x1013f1b", "0x1013f1c", "0x1013f20"
+    with patch.object(ida_hexrays, "gen_microcode") as generate:
+        for left, right, message in (
+            (start, start, "start < end"),
+            (end, start, "start < end"),
+            (middle, end, "splits IDA item"),
+            (start, middle, "splits IDA item"),
+            ("0x1069f70", "0x1069f74", "Expected an instruction"),
+        ):
+            result = decompile_range(left, right)
+            assert result["code"] is None
+            assert_error(result, contains=message)
+            assert result["cursor"] == {"done": True}
+        generate.assert_not_called()
+
+
+@test(binary="typed_fixture.elf")
+def test_decompile_range_checks_native_failures():
+    import ida_hexrays
+    from unittest.mock import patch
+
+    start, end = "0x1013f1b", "0x1013f20"
+    with patch.object(ida_hexrays, "gen_microcode", return_value=None), patch.object(
+        ida_hexrays, "create_cfunc"
+    ) as create:
+        assert_error(decompile_range(start, end), contains="gen_microcode failed")
+        create.assert_not_called()
+
+    cls = ida_hexrays.cfuncptr_t
+    with patch.object(ida_hexrays, "gen_microcode", return_value=object()), patch.object(
+        ida_hexrays, "create_cfunc", return_value=cls(None)
+    ), patch.object(cls, "build_c_tree") as build:
+        assert_error(decompile_range(start, end), contains="empty cfuncptr_t")
+        build.assert_not_called()
 
 
 @test(binary="crackme03.elf")
