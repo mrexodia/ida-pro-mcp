@@ -3,6 +3,7 @@
 import contextlib
 import os
 import tempfile
+from unittest.mock import patch
 
 from ..framework import test
 from ..api_python import py_eval, py_exec_file
@@ -70,6 +71,42 @@ def test_py_eval_exception_goes_to_stderr():
     assert result["result"] == ""
     assert result["stdout"] == ""
     assert "RuntimeError: boom" in result["stderr"]
+
+
+@test()
+def test_python_tools_reject_empty_ctree():
+    """Never let an empty SWIG pointer reach the native tree builder."""
+    import ida_hexrays
+
+    cls = ida_hexrays.cfuncptr_t
+    code = "import ida_hexrays as h\nh.cfuncptr_t(None).build_c_tree()"
+    # A regression must fail the test without crashing the test runner.
+    with patch.object(cls, "build_c_tree") as native:
+        result = py_eval(code)
+        assert "ValueError: build_c_tree: empty cfuncptr_t" in result["stderr"]
+        assert cls.build_c_tree is native
+        with _tmp_script(code) as path:
+            result = py_exec_file(path)
+        assert "ValueError: build_c_tree: empty cfuncptr_t" in result["stderr"]
+        assert cls.build_c_tree is native
+        native.assert_not_called()
+    assert py_eval("1 + 1")["result"] == "2"
+
+
+@test()
+def test_py_eval_forwards_nonempty_ctree():
+    """A populated pointer must still reach the original method exactly once."""
+    import ida_hexrays
+
+    cls = ida_hexrays.cfuncptr_t
+    with patch.object(cls, "__deref__", return_value=object()), patch.object(
+        cls, "build_c_tree", return_value=42
+    ) as native:
+        result = py_eval("ida_hexrays.cfuncptr_t(None).build_c_tree()")
+        assert result["stderr"] == ""
+        assert result["result"] == "42"
+        native.assert_called_once()
+        assert cls.build_c_tree is native
 
 
 @test()

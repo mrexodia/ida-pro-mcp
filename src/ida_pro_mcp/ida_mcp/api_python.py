@@ -1,5 +1,6 @@
 from typing import Annotated, TypedDict
 import ast
+from contextlib import contextmanager
 import io
 import sys
 import idaapi
@@ -28,6 +29,32 @@ from .utils import parse_address, get_function
 # ============================================================================
 # Shared execution context
 # ============================================================================
+
+
+@contextmanager
+def _guard_ctree():
+    """Guard explicit imports too, only while an @idasync Python tool runs."""
+    cls = getattr(ida_hexrays, "cfuncptr_t", None)
+    original = getattr(cls, "build_c_tree", None)
+    if original is None or not hasattr(cls, "__deref__"):
+        yield
+        return
+
+    def checked_build_c_tree(self, *args, **kwargs):
+        # IDA 9.3 returns a SWIG wrapper even for create_cfunc(None).
+        # The native build_c_tree binding dereferences it unconditionally.
+        if self.__deref__() is None:
+            raise ValueError(
+                "build_c_tree: empty cfuncptr_t. Check gen_microcode() and "
+                "hexrays_failure_t before create_cfunc()."
+            )
+        return original(self, *args, **kwargs)
+
+    cls.build_c_tree = checked_build_c_tree
+    try:
+        yield
+    finally:
+        cls.build_c_tree = original
 
 
 def _make_exec_globals() -> dict:
@@ -113,6 +140,7 @@ _persisted_locals: dict = {}
 @tool
 @idasync
 @unsafe
+@_guard_ctree()
 def py_eval(
     code: Annotated[str, "Python code"],
     new_locals: Annotated[
@@ -222,6 +250,7 @@ def py_eval(
 @tool
 @idasync
 @unsafe
+@_guard_ctree()
 def py_exec_file(
     file_path: Annotated[str, "Absolute path to a Python script to execute"],
 ) -> PythonExecResult:
