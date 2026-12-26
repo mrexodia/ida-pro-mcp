@@ -18,6 +18,7 @@ The binaries and prompt for the video are available in the [mcp-reversing-datase
 - [IDA Pro](https://hex-rays.com/ida-pro) (8.3 or higher, 9 recommended), **IDA Free is not supported**
 - Supported MCP Client (pick one you like)
   - [Amazon Q Developer CLI](https://aws.amazon.com/q/developer/)
+  - [AtomCode](https://atomcode.atomgit.com/)
   - [Augment Code](https://www.augmentcode.com/)
   - [Claude](https://claude.ai/download)
   - [Claude Code](https://claude.com/product/claude-code)

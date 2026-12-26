@@ -42,6 +42,7 @@ PROJECT_LEVEL_CONFIGS: dict[str, tuple[str, str]] = {
     "Windsurf": (".windsurf", "mcp.json"),
     "Zed": (".zed", "settings.json"),
     "Kimi Code": (".kimi-code", "mcp.json"),
+    "AtomCode": ("", ".mcp.json"),
 }
 
 # Special JSON structures for project-level configs
@@ -64,6 +65,13 @@ def kimi_code_home() -> str:
     # Kimi Code resolves its data root from KIMI_CODE_HOME, falling back to ~/.kimi-code
     return os.getenv("KIMI_CODE_HOME") or os.path.join(
         os.path.expanduser("~"), ".kimi-code"
+    )
+
+
+def atomcode_home() -> str:
+    # AtomCode resolves its data root from ATOMCODE_HOME, falling back to ~/.atomcode
+    return os.getenv("ATOMCODE_HOME") or os.path.join(
+        os.path.expanduser("~"), ".atomcode"
     )
 
 
@@ -119,6 +127,7 @@ def get_global_configs() -> dict[str, tuple[str, str]]:
             ),
             "Codex": (os.path.join(os.path.expanduser("~"), ".codex"), "config.toml"),
             "Kimi Code": (kimi_code_home(), "mcp.json"),
+            "AtomCode": (atomcode_home(), "mcp.json"),
             "Zed": (
                 os.path.join(os.getenv("APPDATA", ""), "Zed"),
                 "settings.json",
@@ -255,6 +264,7 @@ def get_global_configs() -> dict[str, tuple[str, str]]:
             ),
             "Codex": (os.path.join(os.path.expanduser("~"), ".codex"), "config.toml"),
             "Kimi Code": (kimi_code_home(), "mcp.json"),
+            "AtomCode": (atomcode_home(), "mcp.json"),
             "Antigravity IDE": (
                 os.path.join(os.path.expanduser("~"), ".gemini", "config"),
                 "mcp_config.json",
@@ -410,6 +420,7 @@ def get_global_configs() -> dict[str, tuple[str, str]]:
             ),
             "Codex": (os.path.join(os.path.expanduser("~"), ".codex"), "config.toml"),
             "Kimi Code": (kimi_code_home(), "mcp.json"),
+            "AtomCode": (atomcode_home(), "mcp.json"),
             "Antigravity IDE": (
                 os.path.join(os.path.expanduser("~"), ".gemini", "config"),
                 "mcp_config.json",
